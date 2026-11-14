@@ -75,8 +75,11 @@ def remove_podcast(session, config, podcast):
         files.append(fingerprint_path(config, ep.id))
         files.append(transcript_path(config, ep.id))
 
+    feed_url = podcast.feed_url
     session.delete(podcast)
     session.commit()
+    from processor.versions import unregister
+    unregister(feed_url)
 
     removed = 0
     for path in files:

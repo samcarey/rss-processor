@@ -58,6 +58,13 @@ def register(feed_url, name):
         save(data)
 
 
+def unregister(feed_url):
+    """Forget an unsubscribed feed (re-subscribing starts again at v0)."""
+    data = load()
+    if data.pop(feed_url, None) is not None:
+        save(data)
+
+
 def bump(feed_url, name, note):
     data = load()
     entry = data.setdefault(feed_url, {'name': name, 'version': 0, 'history': []})

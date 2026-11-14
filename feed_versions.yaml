@@ -54,3 +54,18 @@ https://feeds.megaphone.fm/BVLLC2163264914:
   version: 0
   history:
   - 'v0 2026-11-09: subscribed'
+https://changelog.com/news/feed:
+  name: Changelog News
+  version: 0
+  history:
+  - 'v0 2026-11-14: subscribed'
+https://changelog.com/interviews/feed:
+  name: Changelog Interviews
+  version: 0
+  history:
+  - 'v0 2026-11-14: subscribed'
+https://changelog.com/friends/feed:
+  name: Changelog & Friends
+  version: 0
+  history:
+  - 'v0 2026-11-14: subscribed'

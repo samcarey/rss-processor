@@ -49,6 +49,7 @@ https://feeds.simplecast.com/kEKXbjuJ:
   exclude_titles:
   - ^\s*CZM\b.*Book Club
   - ^\s*It Could Happen Here Weekly
+  - \bCZM Rewind\b
 https://feeds.megaphone.fm/BVLLC2163264914:
   name: The Weekly Show with Jon Stewart
   version: 0

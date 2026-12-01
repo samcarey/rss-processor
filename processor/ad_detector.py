@@ -23,8 +23,10 @@ Boundary snapping to local energy minima happens at cut time in
 audio_processor (where the decoded audio is already in memory).
 """
 import logging
+import os
 
-from processor.ad_language import ad_score, is_ad_text, is_strong_ad_text, strong_hits
+from processor.ad_language import (ad_score, brand_stem, cta_domains, is_ad_text,
+                                   is_strong_ad_text, opener_names, strong_hits)
 from processor.matching import FP_RATE, match_pair, merge_intervals
 from processor.transcripts import text_between
 
@@ -49,6 +51,7 @@ DEFAULTS = {
     "extend_lookahead_seconds": 75.0,
     "extend_cap_seconds": 300.0,
     "min_standalone_seconds": 20.0,
+    "max_bracket_seconds": 300.0,
     "min_cut_seconds": 5.0,
     # after the network outro, everything remaining is promos/branding:
     # bridge tail gaps unconditionally and run the cut to end-of-file.
@@ -58,6 +61,11 @@ DEFAULTS = {
     "tail_eof_snap_seconds": 25.0,
     "llm_min_fragment_seconds": 15.0,
     "llm_min_release_seconds": 10.0,
+    "llm_trailer_max_seconds": 150.0,
+    "llm_probe_seconds": 75.0,
+    "llm_probe_rounds": 3,
+    "llm_probe_min_seconds": 8.0,
+    "llm_probe_min_repeat": 0.15,
     "llm_veto_window_words": 25,
 }
 
@@ -192,6 +200,9 @@ def detect_ads(target, others, config):
     if tx and (config.get("llm_judge") or {}).get("enabled", False):
         cuts = review_cuts(cuts, tx, evidence, dur, p, config,
                            target.get("show"), target.get("title"), other_shingles)
+        cuts = probe_cut_ends(cuts, tx, dur, p, config,
+                              target.get("show"), target.get("title"),
+                              skip_ids=excluded_ids | {target["id"]})
 
     total_cut = sum(c["end"] - c["start"] for c in cuts)
     budget = None
@@ -226,7 +237,55 @@ def _standalone_blocks(tx, kept, p):
         if (e - s) >= p["min_standalone_seconds"] and is_strong_ad_text(text):
             blocks.append({"start": s, "end": e, "n": 0, "srcs": [],
                            "method": "transcript_only", "confidence": 0.7})
+    for b in _bracket_blocks(tx, p):
+        covered = blocks + kept
+        if any(r["start"] <= b["start"] + 1 and r["end"] >= b["end"] - 1 for r in covered):
+            continue
+        blocks.append(b)
     return blocks
+
+
+def _bracket_blocks(tx, p):
+    """Host-read spots: an opener naming a brand ("brought to you by our
+    friends at Fingerprint") paired with a later call to action for the same
+    brand ("head to fingerprint.com ... once again that's fingerprint.com")
+    within max_bracket_seconds. Block = opener segment start .. last CTA
+    mention of that brand (<= 60s after the first). These are candidates:
+    the LLM tier reviews them like any unrepeated cut."""
+    out = []
+    for i, (cs, ce, ct) in enumerate(tx):
+        for dom in cta_domains(ct):
+            stem = brand_stem(dom)
+            # whisper splits brands: "work os.com" -> "os"; join the word before
+            m = _re.search(r"([a-z0-9]+)\s+" + _re.escape(dom.split()[-1] if " " in dom else dom), ct.lower())
+            if len(stem) < 4 and m:
+                stem = _re.sub(r"[^a-z0-9]", "", m.group(1)) + stem
+            if len(stem) < 3:
+                continue
+            opener = None
+            for j in range(i, -1, -1):
+                s, e, t = tx[j]
+                if cs - s > p["max_bracket_seconds"]:
+                    break
+                # opener text may run into the next segment ("...at" | "coder.com")
+                nxt = tx[j + 1][2] if j + 1 < len(tx) else ""
+                if opener_names(t + " " + nxt, stem, max_start=len(t)):
+                    opener = j  # keep going: spots often re-thank the brand at the end
+            if opener is None:
+                continue
+            end = ce
+            for s, e, t in tx[i + 1:]:
+                if s - ce > 60:
+                    break
+                if any(brand_stem(d) and stem.endswith(brand_stem(d)) for d in cta_domains(t)):
+                    end = e
+            start = tx[opener][0]
+            if end - start >= p["min_standalone_seconds"] and \
+                    not any(o["start"] <= start + 1 and o["end"] >= end - 1 for o in out):
+                out = [o for o in out if not (start <= o["start"] and o["end"] <= end)]
+                out.append({"start": start, "end": end, "n": 0, "srcs": [],
+                            "method": "transcript_bracket", "confidence": 0.7})
+    return out
 
 
 def _assemble(regions, tx, dur, p, evidence=None, other_shingles=None):
@@ -468,6 +527,10 @@ def _preserve_talkover(r, tx, other_shingles, max_trim=20.0):
 
 import re as _re
 
+_TRAILER_CTA = _re.compile(
+    r"\b(listen to|subscribe to|follow|search for)\b.{0,80}"
+    r"(iheart ?(radio)? app|apple podcasts|wherever you (get|listen to) (your )?podcasts)")
+
 _BREAK_FORMULA = _re.compile(
     r"\b(we('| a)?re back|we are back|welcome back|back to the (show|episode)|"
     r"and now back to|when we (come|get) back|we('|w)?ll be (right )?back|"
@@ -646,6 +709,29 @@ def review_cuts(cuts, tx, evidence, dur, p, config, show=None, episode=None,
                 for k in range(i, j + 1):
                     is_ad[k] = True
             i = j + 1
+        # trailer guard: podcast trailers play a clip first and name the show
+        # last ("...Listen to Death of an Artist on the iHeartRadio app"); the
+        # model labels only that closing line a promo and the clip "content".
+        # A content run between AD on both sides whose following AD run opens
+        # with a podcast call-to-action is the trailer's clip -- stays cut.
+        i = 0
+        while i < len(segs):
+            if is_ad[i]:
+                i += 1
+                continue
+            j = i
+            while j + 1 < len(segs) and not is_ad[j + 1]:
+                j += 1
+            if 0 < i and j < len(segs) - 1 and \
+                    segs[j][1] - segs[i][0] <= p["llm_trailer_max_seconds"]:
+                k, nxt = j + 1, []
+                while k < len(segs) and is_ad[k] and segs[k][0] - segs[j + 1][0] < 20:
+                    nxt.append(segs[k][2])
+                    k += 1
+                if _TRAILER_CTA.search(" ".join(nxt).lower()):
+                    for k in range(i, j + 1):
+                        is_ad[k] = True
+            i = j + 1
         if all(is_ad):
             out.append(dict(c, method=_join_methods(c["method"], "llm")))
             continue
@@ -676,3 +762,118 @@ def review_cuts(cuts, tx, evidence, dur, p, config, show=None, episode=None,
         logger.info(f"LLM released content in cut {s0:.0f}-{e0:.0f}s: "
                     + "".join("A" if x else "c" for x in is_ad))
     return out
+
+
+def _corpus_gram_hits(texts, config, skip_ids, n=4):
+    """Which word n-grams of `texts` occur in any OTHER episode's transcript,
+    across every podcast (ads re-air across shows; a host's speech does
+    not). Streams the transcript cache instead of holding a corpus index."""
+    import glob
+    from processor.transcripts import load_segments, transcript_path
+    need = set()
+    for t in texts:
+        toks = _re.findall(r"[a-z0-9']+", t.lower())
+        need |= {" ".join(toks[i:i + n]) for i in range(len(toks) - n + 1)}
+    hits = set()
+    tdir = os.path.dirname(transcript_path(config, 0))
+    skip = {f"episode_{i}.json" for i in skip_ids}
+    for f in glob.glob(os.path.join(tdir, "episode_*.json")):
+        if os.path.basename(f) in skip or not need - hits:
+            continue
+        try:
+            segs = load_segments(f)
+        except Exception:
+            continue
+        toks = _re.findall(r"[a-z0-9']+", " ".join(x[2] for x in segs).lower())
+        for i in range(len(toks) - n + 1):
+            g = " ".join(toks[i:i + n])
+            if g in need:
+                hits.add(g)
+    return hits
+
+
+def probe_cut_ends(cuts, tx, dur, p, config, show=None, episode=None,
+                   skip_ids=()):
+    """LLM edge probe: ads chain, and the last spot of a break can carry no
+    evidence any other tier sees -- a celebrity-read Kewpie mayo spot (no
+    URL, no call to action, aired in one episode) followed an audio-matched
+    break and played in full. The model reads the speech right after each
+    cut, with the cut's own tail as context; a run of AD from the edge
+    extends the cut to where content resumes. A break formula ("we're
+    back") or the next cut ends the probe."""
+    from processor.llm_judge import probe_break_end
+    out = []
+    for idx, c in enumerate(cuts):
+        c = dict(c)
+        nxt = cuts[idx + 1]["start"] if idx + 1 < len(cuts) else dur
+        for _ in range(p["llm_probe_rounds"]):
+            e0 = c["end"]
+            if dur and e0 >= dur - 1:
+                break
+            probe = [(a, b, t) for a, b, t in tx
+                     if a >= e0 - 0.5 and a < min(e0 + p["llm_probe_seconds"], nxt)]
+            if not probe or _BREAK_FORMULA.search(probe[0][2].lower()):
+                break
+            before = [t for a, b, t in tx if b <= e0 + 0.5 and a >= c["start"] - 0.5][-8:]
+            after = [t for a, b, t in tx if a >= probe[-1][1] - 0.5][:8]
+            res = probe_break_end(before, [t for _, _, t in probe], after,
+                                  config, show, episode)
+            if res is None:
+                break
+            k = 0
+            while k < res and not _BREAK_FORMULA.search(probe[k][2].lower()):
+                k += 1
+            # The model alone is not trusted to extend: on corpus review it
+            # ran "the break continues" through host intros, news and an
+            # interview (8 of 30 extensions). Extended speech must also
+            # occur in another episode of any podcast -- prerecorded ads
+            # re-air across shows, live speech is unique. Judged on ~25-word
+            # windows (as the release veto) and truncated at the first
+            # unrepeated one; segments too short to judge pass through.
+            if k:
+                hits = _corpus_gram_hits([t for _, _, t in probe[:k]], config, skip_ids)
+
+                def repeated(text):
+                    toks = _re.findall(r"[a-z0-9']+", text.lower())
+                    grams = [" ".join(toks[i:i + 4]) for i in range(len(toks) - 3)]
+                    return not grams or sum(g in hits for g in grams) / len(grams) >= 0.5
+                flags = []
+                for j in range(k):
+                    lo = hi = j
+                    words = len(probe[j][2].split())
+                    while words < p["llm_veto_window_words"] and (lo > 0 or hi < k - 1):
+                        if hi < k - 1:
+                            hi += 1
+                            words += len(probe[hi][2].split())
+                        elif lo > 0:
+                            lo -= 1
+                            words += len(probe[lo][2].split())
+                    flags.append(repeated(" ".join(t for _, _, t in probe[lo:hi + 1])))
+                frac = sum(flags) / k
+                logger.info(f"LLM probe after {e0:.0f}s: {sum(flags)}/{k} segment "
+                            f"windows repeat elsewhere ({frac:.2f})")
+                if frac < p["llm_probe_min_repeat"]:
+                    k = 0
+            if k == 0:
+                break
+            new_end = probe[k][0] if k < len(probe) else min(probe[-1][1], nxt)
+            if new_end - e0 < p["llm_probe_min_seconds"]:
+                break
+            logger.info(f"LLM probe extended cut {c['start']:.0f}-{e0:.0f}s "
+                        f"to {new_end:.0f}s")
+            c.update(end=round(new_end, 2),
+                     method=_join_methods(c["method"], "llm_probe"),
+                     excerpt=text_between(tx, c["start"], new_end)[:300])
+            if k < len(probe):
+                break
+        out.append(c)
+    # extensions can reach the next cut: merge touching cuts
+    merged = []
+    for c in out:
+        if merged and c["start"] <= merged[-1]["end"] + 0.5:
+            m = merged[-1]
+            m.update(end=max(m["end"], c["end"]),
+                     method=_join_methods(m["method"], c["method"]))
+        else:
+            merged.append(c)
+    return merged

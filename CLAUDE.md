@@ -111,17 +111,39 @@ docstring first; the short version:
    ("My brother David was diagnosed...") aired 4x in one episode, nowhere
    else yet, and the model called it the host's story. If the model's
    blocks skip segments (it sometimes stops 1-7 short of the end), it is
-   asked to finish the missing ones before giving up. Model down -> lexical
-   verdict stands.
+   asked to finish the missing ones before giving up. (f) trailer guard: a
+   content run between AD blocks whose following AD opens with a podcast
+   CTA ("Listen to X on the iHeartRadio app") stays cut -- the model labels
+   only a trailer's closing line as promo and its clip as content. Model
+   down -> lexical verdict stands.
+   **End probe** (`probe_cut_ends`, `llm_judge.probe_break_end`): ads chain,
+   and the last spot of a break can carry no evidence at all (a celebrity
+   Kewpie mayo read: no URL, aired once in that podcast). After review, the
+   model is asked where the show resumes after each cut; the extension is
+   accepted only if >= `llm_probe_min_repeat` of its ~25-word windows also
+   occur in another episode of ANY podcast (ads re-air across shows). The
+   model alone is not trustworthy here: 8 of its first 30 extensions ran
+   "the break continues" through host intros, news, and an interview, all
+   with 0 repeated windows. Partial acceptance was rejected too (it cut
+   ads off mid-sentence). Cost: ads unique to one episode stay uncut.
    Lexical lessons (ad_language.py): domains count as strong evidence only
-   in call-to-action context ("go to X.com", "free at", "X.com/slash");
-   domains count once each, phrases per occurrence. Two "x.com" mentions in
-   an interview once produced a 60s cut. The CTA verb list must include
-   imperatives ("go shop Murad on murad.com", "apply in minutes at
-   ondeck.com") or adjacent ads stop bridging and a block gets released;
-   check any change with a corpus-wide scan of newly matched domains.
+   in call-to-action context ("go to X.com", "free at", "X.com/slash",
+   "X.com for details"); domains count once each, phrases per occurrence.
+   Two "x.com" mentions in an interview once produced a 60s cut. The CTA
+   verb list must include imperatives ("go shop Murad on murad.com", "apply
+   in minutes at ondeck.com") or adjacent ads stop bridging and a block gets
+   released; check any change with a corpus-wide scan of newly matched
+   domains. TLDs include .edu/.net/.us and subdomains
+   (extendedcampus.utexas.edu) but NOT .org: hosts and guests plug
+   organizations' sites in content (dsausa.org, incarceratedworkers.org);
+   .org ads repeat in audio anyway. Host-read sponsor spots with no audio
+   repeat (Changelog) are bracketed from opener ("brought to you by our
+   friends at") to the last CTA of the same brand (`_bracket_blocks`).
    Evaluate detector changes by snapshotting cuts first
-   (`data/eval/cuts_*.json`) and diffing released/new spans with context.
+   (`data/eval/cuts_*.json`) and diffing released/new spans with context;
+   `data/eval/tools/` (gitignored) has the dry-run (`dryall.py out.json
+   [ids]`, `dry1.py <id>` with pre-LLM cuts) and diff (`spans_db.py`)
+   scripts -- the session scratchpad gets wiped.
 7. **Sanity check**: feeds declare the ad-free duration; the stitched file is
    longer. `total_cut ≈ file_duration - feed_duration + ~40s` (jingle/outro/
    sting cuts are extra, by design — repetitive non-ad audio is cut too).

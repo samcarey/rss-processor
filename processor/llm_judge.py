@@ -176,3 +176,67 @@ def label_segments(before, inside, after, config, show=None, episode=None):
     logger.info("LLM judge: " + "; ".join(
         f"{b['first']}-{b['last']} {b['kind']}: {b['what']}" for b in blocks))
     return labels
+
+
+PROBE_SYSTEM = """You help an ad-removal tool find where a podcast's ad \
+break ends. Ad breaks chain several spots back to back: sponsor reads \
+(often read by celebrities or hosts of OTHER shows, with or without a \
+website or offer code), trailers for other podcasts, station IDs. The \
+show resumes when the episode's own hosts or narration pick the episode's \
+topic back up (often with "we're back" or by continuing the discussion).
+
+Whisper transcription errors are common; read past them."""
+
+
+def probe_break_end(before, inside, after, config, show=None, episode=None):
+    """`before` is the tail of an ad already being cut; `inside` the numbered
+    segments right after it. Returns the 0-based index of the first segment
+    where the show resumes (len(inside) if the break runs through all of
+    them), or None if the model is unavailable."""
+    p = config.get("llm_judge", {}) or {}
+    model = p.get("model", "qwen3:30b-a3b")
+    think = bool(p.get("think", True))
+    lines = []
+    if show:
+        lines.append(f'Podcast: "{show}"' + (f', episode "{episode}"' if episode else "") + "\n")
+    lines.append("END OF AN AD BEING CUT (for reference only):")
+    lines += [f"  {t}" for t in before]
+    lines.append("\nWHAT FOLLOWS (numbered segments):")
+    lines += [f"  [{i + 1}] {t}" for i, t in enumerate(inside)]
+    lines.append("\nAFTER THAT (for reference only):")
+    lines += [f"  {t}" for t in after] or ["  (end of episode)"]
+    lines.append(
+        "\nDoes the ad break continue into the numbered segments? List each "
+        "further ad/promo/ID spot (first and last segment, a few words), then "
+        "give show_resumes_at: the number of the first segment that is the "
+        f"episode itself again ({len(inside) + 1} if the break runs through "
+        "all of them, 1 if the show resumes immediately).")
+    prompt = "\n".join(lines)
+    key = hashlib.sha256(json.dumps(["probe", model, think, PROBE_SYSTEM, prompt]).encode()).hexdigest()[:32]
+    cpath = _cache_path(config, key)
+    if os.path.exists(cpath):
+        with open(cpath) as f:
+            return json.load(f)["resumes_index"]
+    schema = {
+        "type": "object",
+        "properties": {
+            "spots": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"first": {"type": "integer"}, "last": {"type": "integer"},
+                               "what": {"type": "string"}},
+                "required": ["first", "last", "what"]}},
+            "show_resumes_at": {"type": "integer"}},
+        "required": ["spots", "show_resumes_at"],
+    }
+    try:
+        msg = _chat([{"role": "system", "content": PROBE_SYSTEM},
+                     {"role": "user", "content": prompt}], model, think, schema, p)
+        out = json.loads(msg["content"])
+        idx = min(max(int(out["show_resumes_at"]), 1), len(inside) + 1) - 1
+    except Exception as e:
+        logger.warning(f"LLM probe unavailable ({e})")
+        return None
+    with open(cpath, "w") as f:
+        json.dump({"model": model, "prompt": prompt, "resumes_index": idx,
+                   "spots": out["spots"], "thinking": msg.get("thinking", "")}, f, indent=1)
+    return idx

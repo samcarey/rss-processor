@@ -8,55 +8,63 @@
 # .githooks/prepare-commit-msg.
 ? https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/78d30acb-8463-4c40-a5ae-ae2d0145c9ff/bc7f369b-dce6-43c2-897e-ae2d0145ca12/podcast.rss
 : name: It Could Happen Here
-  version: 1
+  version: 2
   history:
   - 'v0 2026-11-03: baseline (fused audio-repeat + transcript detector, talk-over trim)'
   - 'v1 2026-11-09: LLM review tier + CTA-only domain evidence (false cuts on Crypto.com/Defend612.com news fixed); Weekly/Book Club/Rewind episodes filtered'
+  - 'v2 2026-12-01: LLM end-probe extends cuts over unflagged trailing ads (corpus-repeat checked); trailer guard; host-read sponsor brackets; .edu/.net/.us and ''for details'' CTAs'
   exclude_titles:
   - ^\s*CZM\b.*Book Club
   - ^\s*It Could Happen Here Weekly
   - rewind
 https://feeds.npr.org/510310/podcast.xml:
   name: The NPR Politics Podcast
-  version: 1
+  version: 2
   history:
   - 'v0 2026-11-03: subscribed'
   - 'v1 2026-11-09: LLM review tier + CTA-only domain evidence'
+  - 'v2 2026-12-01: LLM end-probe extends cuts over unflagged trailing ads (corpus-repeat checked); trailer guard; host-read sponsor brackets; .edu/.net/.us and ''for details'' CTAs'
 https://feeds.npr.org/510318/podcast.xml:
   name: Up First from NPR
-  version: 1
+  version: 2
   history:
   - 'v0 2026-11-03: subscribed'
   - 'v1 2026-11-09: LLM review tier + CTA-only domain evidence'
+  - 'v2 2026-12-01: LLM end-probe extends cuts over unflagged trailing ads (corpus-repeat checked); trailer guard; host-read sponsor brackets; .edu/.net/.us and ''for details'' CTAs'
 https://feeds.npr.org/510355/podcast.xml:
   name: Consider This from NPR
-  version: 1
+  version: 2
   history:
   - 'v0 2026-11-03: subscribed'
   - 'v1 2026-11-09: LLM review tier + CTA-only domain evidence'
+  - 'v2 2026-12-01: LLM end-probe extends cuts over unflagged trailing ads (corpus-repeat checked); trailer guard; host-read sponsor brackets; .edu/.net/.us and ''for details'' CTAs'
 https://feeds.simplecast.com/kEKXbjuJ:
   name: The Ezra Klein Show
-  version: 1
+  version: 2
   history:
   - 'v0 2026-11-03: subscribed'
   - 'v1 2026-11-09: LLM review tier + CTA-only domain evidence (x.com interview false cut fixed)'
+  - 'v2 2026-12-01: LLM end-probe extends cuts over unflagged trailing ads (corpus-repeat checked); trailer guard; host-read sponsor brackets; .edu/.net/.us and ''for details'' CTAs'
 ? https://www.omnycontent.com/d/playlist/e73c998e-6e60-432f-8610-ae210140c5b1/e5f91208-cc7e-4726-a312-ae280140ad11/d64f756d-6d5e-4fae-b24f-ae280140ad36/podcast.rss
 : name: Behind the Bastards
-  version: 1
+  version: 2
   history:
   - 'v0 2026-11-03: subscribed'
   - 'v1 2026-11-09: LLM review tier + CTA-only domain evidence; It Could Happen Here Weekly/CZM Book Club cross-posts filtered'
+  - 'v2 2026-12-01: LLM end-probe extends cuts over unflagged trailing ads (corpus-repeat checked); trailer guard; host-read sponsor brackets; .edu/.net/.us and ''for details'' CTAs'
   exclude_titles:
   - ^\s*CZM\b.*Book Club
   - ^\s*It Could Happen Here Weekly
   - \bCZM Rewind\b
 https://feeds.megaphone.fm/BVLLC2163264914:
   name: The Weekly Show with Jon Stewart
-  version: 0
+  version: 1
   history:
   - 'v0 2026-11-09: subscribed'
+  - 'v1 2026-12-01: LLM end-probe extends cuts over unflagged trailing ads (corpus-repeat checked); trailer guard; host-read sponsor brackets; .edu/.net/.us and ''for details'' CTAs'
 https://changelog.com/interviews/feed:
   name: Changelog Interviews
-  version: 0
+  version: 1
   history:
   - 'v0 2026-11-14: subscribed'
+  - 'v1 2026-12-01: LLM end-probe extends cuts over unflagged trailing ads (corpus-repeat checked); trailer guard; host-read sponsor brackets; .edu/.net/.us and ''for details'' CTAs'

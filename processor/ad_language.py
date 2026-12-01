@@ -45,7 +45,10 @@ WEAK_KEYWORDS = [
     "save", "deal", "offer", "discount", "delivery", "customers",
 ]
 
-_DOTCOM = re.compile(r"\b[a-z0-9]+\s?\.\s?com\b|\bdot com\b")
+# .com may be spoken/transcribed with spaces ("coder . com"); other TLDs only
+# count written tight ("fly.io") -- "it. So" must not read as a domain.
+_DOTCOM = re.compile(r"\b[a-z0-9]+\s?\.\s?com\b|\bdot com\b|"
+                     r"\b(?:[a-z0-9-]+\.)*[a-z0-9-]+\.(?:io|dev|ai|app|co|edu|net|us)\b")
 # A domain is ad evidence only as a call to action ("go to X.com", "try it
 # free at X dot com", "X.com/slash", "that's X dot com"). Content mentions a
 # domain as a subject ("posting on x.com", "a website called Defend612.com",
@@ -58,8 +61,8 @@ _CTA_BEFORE = re.compile(
     r"(\b(?:shop|buy|order|get|try|download|book|call|join|start|subscribe|"
     r"apply|register|enroll|grab|sign up)\b|go to|head to|head over to|visit|check out|sign up at|learn more at|"
     r"more at|free at|today at|now at|available at|order at|shop at|"
-    r"apply at|download at|that's|that is|just go to)[^.?!]{0,30}$")
-_CTA_AFTER = re.compile(r"^\s?(/|slash\b|forward slash)")
+    r"apply at|download at|that's|that is|just go to|check (?:it |them )?out|once again)[^.?!]{0,30}$")
+_CTA_AFTER = re.compile(r"^\s?(/|slash\b|forward slash|for (?:full |more )?(?:details|terms|info))")
 
 
 def _domain_hits(t):
@@ -68,7 +71,7 @@ def _domain_hits(t):
     for m in _DOTCOM.finditer(t):
         dom = m.group(0)
         before = t[max(0, m.start() - 60):m.start()]
-        after = t[m.end():m.end() + 12]
+        after = t[m.end():m.end() + 24]
         if _CTA_BEFORE.search(before) or _CTA_AFTER.search(after):
             cta.add(dom)
         else:
@@ -110,3 +113,38 @@ def is_strong_ad_text(text):
     """Stricter test for cutting with no audio-repeat evidence at all."""
     s = ad_score(text)
     return s["strong"] >= 2 and s["density"] >= 2.0
+
+
+# Host-read sponsor spots open by naming the brand and close with a call to
+# action for it; the middle is a conversational pitch with no markers at all
+# (Changelog: "brought to you by our friends at coder.com ... two minutes ...
+# learn more at coder.com"), so density tests miss them. The open/close
+# bracket on the SAME brand is the evidence.
+_OPENER = re.compile(
+    r"(brought to you by|sponsored by|comes from|our (?:friends|partners|sponsors) at|"
+    r"thanks? to our (?:friends|partners|sponsors))")
+
+
+def brand_stem(domain):
+    """'coder.com' -> 'coder', 'work os.com' -> 'workos', 'fly.io' -> 'fly'."""
+    d = domain.lower().replace("dot com", "")
+    d = re.sub(r"\s*\.\s*[a-z]+$", "", d.strip())
+    return re.sub(r"[^a-z0-9]", "", d)
+
+
+def opener_names(text, stem, lookahead_words=12, max_start=None):
+    """True if text has a sponsor opener followed within a few words by the
+    brand (spacing-insensitive: 'work os' matches 'workos'). max_start: the
+    opener must begin before this offset (it belongs to that segment)."""
+    t = text.lower()
+    for m in _OPENER.finditer(t):
+        if max_start is not None and m.start() >= max_start:
+            break
+        after = " ".join(t[m.end():].split()[:lookahead_words])
+        if stem and len(stem) >= 3 and stem in re.sub(r"[^a-z0-9]", "", after):
+            return True
+    return False
+
+
+def cta_domains(text):
+    return _domain_hits(text.lower())[0]
